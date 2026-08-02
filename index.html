@@ -1010,6 +1010,20 @@ function cField(c, field){
 document.getElementById('today-tag').textContent = new Date().toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' });
 
 /* ---------- Video panels: autoplay once (with sound if allowed), then replay on demand ---------- */
+// Some browsers block autoplay-with-sound entirely until the visitor has
+// interacted with the page at all. When that happens we fall back to a
+// muted autoplay, then flip sound on the instant the visitor does
+// anything — scroll, click, tap, key press — without restarting the clip.
+const soundUnlockCallbacks = [];
+let soundUnlocked = false;
+function tryUnlockAllSound(){
+  if(soundUnlocked) return;
+  soundUnlocked = true;
+  soundUnlockCallbacks.forEach(cb => cb());
+  ['pointerdown','keydown','touchstart','scroll'].forEach(evt => document.removeEventListener(evt, tryUnlockAllSound));
+}
+['pointerdown','keydown','touchstart','scroll'].forEach(evt => document.addEventListener(evt, tryUnlockAllSound, { passive:true }));
+
 function setupVideoPanel(videoId, overlayId, muteId, tagId){
   const video = document.getElementById(videoId);
   const overlay = document.getElementById(overlayId);
@@ -1026,9 +1040,18 @@ function setupVideoPanel(videoId, overlayId, muteId, tagId){
     if(videoTag) videoTag.classList.remove('paused');
   }
 
+  let pendingSoundUnlock = false;
+  function unlockSound(){
+    if(!pendingSoundUnlock || video.ended) return;
+    video.muted = false;
+    muteToggle.textContent = '🔊';
+    pendingSoundUnlock = false;
+  }
+
   // Try to autoplay with sound first (as requested). Browsers that block
   // unmuted autoplay will reject the promise, so we quietly retry muted
-  // rather than leaving the clip stuck on frame one.
+  // rather than leaving the clip stuck on frame one — then unmute the
+  // moment the visitor interacts with the page at all.
   function autoplayOnce(){
     video.muted = false;
     muteToggle.textContent = '🔊';
@@ -1037,6 +1060,8 @@ function setupVideoPanel(videoId, overlayId, muteId, tagId){
       attempt.catch(() => {
         video.muted = true;
         muteToggle.textContent = '🔇';
+        pendingSoundUnlock = true;
+        soundUnlockCallbacks.push(unlockSound);
         const retry = video.play();
         if(retry !== undefined) retry.catch(() => showOverlay());
       });
